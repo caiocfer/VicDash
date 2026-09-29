@@ -5,13 +5,23 @@ import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import CardHeader from '@mui/material/CardHeader';
-import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import Typography from '@mui/material/Typography';
 import LinearProgress from '@mui/material/LinearProgress';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
-import { Home, RefreshCw } from 'lucide-react';
+import {
+  Activity,
+  Box as BoxIcon,
+  Gauge,
+  Home,
+  Lightbulb,
+  Power,
+  RefreshCw,
+  Thermometer,
+  Tv,
+  Wind,
+} from 'lucide-react';
 
 import { grafanaClient } from '../services/grafanaClient';
 import { haClient } from '../services/haClient';
@@ -19,7 +29,9 @@ import {
   ACTIVE_STATES,
   UNAVAILABLE_STATES,
   friendlyName,
+  groupByRoom,
   isShownOnHaTab,
+  stateText,
 } from '../services/haHelpers';
 import { loadPreferences } from '../services/haPreferences';
 import ConnectionBadge from '../components/ConnectionBadge';
@@ -28,6 +40,7 @@ import type {
   GrafanaQueryModel,
   GrafanaTimeRange,
 } from '../types/grafana';
+import type { HaEntity } from '../types/homeAssistant';
 
 const DAY = 86_400;
 const HOUR = 3_600;
@@ -124,6 +137,130 @@ function InfoRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+/** Line icon element for an entity's domain (used by the Quick Status tiles). */
+function domainIcon(domain: string): ReactNode {
+  const Element =
+    domain === 'switch'
+      ? Power
+      : domain === 'climate'
+        ? Thermometer
+        : domain === 'binary_sensor'
+          ? Activity
+          : domain === 'sensor'
+            ? Gauge
+            : domain === 'media_player'
+              ? Tv
+              : domain === 'fan'
+                ? Wind
+                : BoxIcon;
+  return <Element size={16} />;
+}
+
+/** Shared tonal background for the compact Quick Status tiles. */
+const QUICK_TILE_BG = {
+  display: 'flex' as const,
+  alignItems: 'center',
+  gap: 1.25,
+  bgcolor: 'surface.variant',
+  borderRadius: 2,
+  px: 1.5,
+  py: 1,
+  minWidth: 0,
+};
+
+/**
+ * Compact room tile: house icon (glowing while any light in the room is on),
+ * room name + status line, and a bulb that lights up while the room is lit.
+ */
+function RoomTile({
+  room,
+  subtitle,
+  lit,
+}: {
+  room: string;
+  subtitle: string;
+  lit: boolean;
+}) {
+  return (
+    <Box sx={QUICK_TILE_BG}>
+      <Box
+        sx={{
+          width: 30,
+          height: 30,
+          borderRadius: '50%',
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          bgcolor: lit ? 'primary.main' : 'surface.default',
+          color: lit ? 'primary.contrastText' : 'text.secondary',
+          boxShadow: lit ? '0 0 14px -6px #cba6f7' : 'none',
+          transition:
+            'background-color 200ms ease, color 200ms ease, box-shadow 200ms ease',
+        }}
+      >
+        <Home size={16} />
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="body2" noWrap sx={{ fontWeight: 700 }}>
+          {room}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" noWrap>
+          {subtitle}
+        </Typography>
+      </Box>
+      <Box
+        sx={{
+          width: 24,
+          height: 24,
+          borderRadius: '50%',
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: lit ? 'primary.main' : 'text.disabled',
+          bgcolor: lit ? 'rgba(203, 166, 247, 0.14)' : 'transparent',
+        }}
+      >
+        <Lightbulb size={15} />
+      </Box>
+    </Box>
+  );
+}
+
+/** Compact tile for a single active device: icon + name + state text. */
+function ActiveTile({ entity }: { entity: HaEntity }) {
+  const domain = entity.entity_id.split('.')[0];
+  return (
+    <Box sx={QUICK_TILE_BG}>
+      <Box
+        sx={{
+          width: 30,
+          height: 30,
+          borderRadius: '50%',
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          bgcolor: 'primary.main',
+          color: 'primary.contrastText',
+          boxShadow: '0 0 14px -6px #cba6f7',
+        }}
+      >
+        {domainIcon(domain)}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="body2" noWrap sx={{ fontWeight: 700 }}>
+          {friendlyName(entity)}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" noWrap>
+          {stateText(entity)}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+
 export default function Overview() {
   const unameQueries = useMemo<GrafanaQueryModel[]>(
     () => [{ refId: 'A', query: 'node_uname_info' }],
@@ -210,6 +347,14 @@ export default function Overview() {
     refetchInterval: REFRESH_INTERVAL_MS,
   });
 
+  // Room (area) mapping used to summarize lights per room in Quick Status.
+  // Shared cache with the HA tab (same query key); registries change rarely.
+  const registriesQuery = useQuery({
+    queryKey: ['ha', 'rooms'],
+    queryFn: () => haClient.rooms(),
+    staleTime: Infinity,
+  });
+
   const [haPrefs, setHaPrefs] = useState(() => loadPreferences());
 
   const activeHaEntities = useMemo(
@@ -224,6 +369,42 @@ export default function Overview() {
         .sort((a, b) => friendlyName(a).localeCompare(friendlyName(b))),
     [haStatesQuery.data, haPrefs],
   );
+
+  // Lights summarized per room (HA areas) in Quick Status. Only rooms with at
+  // least one light currently on are listed; the bulb glows exactly then.
+  const roomTiles = useMemo(() => {
+    const allLights = (haStatesQuery.data ?? []).filter((e) =>
+      e.entity_id.startsWith('light.'),
+    );
+    return groupByRoom(allLights, registriesQuery.data)
+      .map(({ room, entities }) => ({
+        room,
+        onCount: entities.filter(
+          (e) => ACTIVE_STATES.has(e.state) && !UNAVAILABLE_STATES.has(e.state),
+        ).length,
+      }))
+      .filter((r) => r.onCount > 0);
+  }, [haStatesQuery.data, registriesQuery.data]);
+
+  /** Room temperature, e.g. "24°", when a temperature sensor lives in the area. */
+  const roomTemperature = (room: string): string | undefined => {
+    const rooms = registriesQuery.data;
+    for (const e of haStatesQuery.data ?? []) {
+      if (rooms?.entityArea[e.entity_id] !== room) continue;
+      const unit =
+        typeof e.attributes.unit_of_measurement === 'string'
+          ? e.attributes.unit_of_measurement.trim()
+          : '';
+      if (
+        /(°|º)?\s*[cCfF]$/.test(unit) &&
+        !UNAVAILABLE_STATES.has(e.state) &&
+        Number.isFinite(Number(e.state))
+      ) {
+        return `${Number(e.state).toFixed(0)}°`;
+      }
+    }
+    return undefined;
+  };
 
   // Keep preferences in sync if they change while this page is mounted.
   useEffect(() => {
@@ -309,6 +490,7 @@ export default function Overview() {
     void gpuMemoryQuery.refetch();
     void gpuTempQuery.refetch();
     void haStatesQuery.refetch();
+    void registriesQuery.refetch();
   };
 
   return (
@@ -457,18 +639,36 @@ export default function Overview() {
                 </Typography>
               </Box>
             ) : (
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-                {activeHaEntities.map((e) => (
-                  <Chip
-                    key={e.entity_id}
-                    label={friendlyName(e)}
-                    size="small"
-                    color={e.state === 'on' ? 'primary' : 'default'}
-                    variant={e.state === 'on' ? 'filled' : 'outlined'}
-                    title={`${e.state} · ${e.entity_id}`}
-                    sx={{ fontWeight: 600 }}
+              <Box
+                sx={{
+                  display: 'grid',
+                  gap: 1,
+                  gridTemplateColumns: {
+                    xs: '1fr',
+                    sm: 'repeat(auto-fill, minmax(190px, 1fr))',
+                  },
+                }}
+              >
+                {roomTiles.map((t) => (
+                  <RoomTile
+                    key={t.room}
+                    room={t.room}
+                    lit
+                    subtitle={
+                      [
+                        roomTemperature(t.room),
+                        `${t.onCount} ${t.onCount === 1 ? 'light' : 'lights'} on`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'on'
+                    }
                   />
                 ))}
+                {activeHaEntities
+                  .filter((e) => !e.entity_id.startsWith('light.'))
+                  .map((e) => (
+                    <ActiveTile key={e.entity_id} entity={e} />
+                  ))}
               </Box>
             )}
           </CardContent>
