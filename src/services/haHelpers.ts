@@ -1,5 +1,49 @@
-import type { HaEntity } from '../types/homeAssistant';
+import type { HaEntity, HaRooms } from '../types/homeAssistant';
 import { isSensorVisible, type HaPreferences } from './haPreferences';
+
+/**
+ * Bucket name for entities whose device has no area assigned in the HA area
+ * registry. Always sorted last when grouping by room.
+ */
+export const UNASSIGNED_ROOM = 'Unassigned';
+
+/**
+ * Resolve the room (area name) an entity belongs to, or null when its device
+ * has no area in the HA registries.
+ */
+export function roomNameFor(
+  entity: { entity_id: string } | string,
+  rooms?: HaRooms,
+): string | null {
+  const entityId = typeof entity === 'string' ? entity : entity.entity_id;
+  return rooms?.entityArea[entityId] ?? null;
+}
+
+/**
+ * Group entities by room (HA areas). Entities without an assigned area fall
+ * into a final `UNASSIGNED_ROOM` bucket. Named rooms sort alphabetically;
+ * the unassigned bucket always comes last.
+ */
+export function groupByRoom<T extends { entity_id: string }>(
+  entities: T[],
+  rooms?: HaRooms,
+): Array<{ room: string; entities: T[] }> {
+  const byRoom = new Map<string, T[]>();
+  for (const e of entities) {
+    const room = roomNameFor(e, rooms) ?? UNASSIGNED_ROOM;
+    const arr = byRoom.get(room);
+    if (arr) arr.push(e);
+    else byRoom.set(room, [e]);
+  }
+  return [...byRoom.entries()]
+    .sort(([a], [b]) => {
+      const aUnassigned = a === UNASSIGNED_ROOM ? 1 : 0;
+      const bUnassigned = b === UNASSIGNED_ROOM ? 1 : 0;
+      if (aUnassigned !== bUnassigned) return aUnassigned - bUnassigned;
+      return a.localeCompare(b);
+    })
+    .map(([room, groupEntities]) => ({ room, entities: groupEntities }));
+}
 
 /**
  * Domains rendered as a grouped table card on the Home Assistant page.

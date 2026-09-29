@@ -17,6 +17,8 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { RefreshCw, Server, Lightbulb, Power, Minus, Plus, Activity, Settings } from 'lucide-react';
@@ -29,6 +31,7 @@ import {
   HIDDEN_DOMAINS,
   UNAVAILABLE_STATES,
   friendlyName,
+  groupByRoom,
   isAirConditioner,
   isNextcloud,
   isPihole,
@@ -1013,6 +1016,14 @@ export default function HomeAssistant() {
     staleTime: Infinity,
   });
 
+  // Room (area) mapping from the HA registries. Registries change rarely, so
+  // this caches indefinitely; the refresh button refetches it explicitly.
+  const registriesQuery = useQuery({
+    queryKey: ['ha', 'rooms'],
+    queryFn: () => haClient.rooms(),
+    staleTime: Infinity,
+  });
+
   // Lights + AC panel are the writable parts. onSettled refetches so cards and
   // the panel converge to server truth after each call.
   const serviceMutation = useMutation({
@@ -1023,6 +1034,7 @@ export default function HomeAssistant() {
   });
   const [notice, setNotice] = useState<string | null>(null);
   const [prefs] = useState<HaPreferences>(() => loadPreferences());
+  const [tab, setTab] = useState<'overview' | 'climate' | 'pihole'>('overview');
 
   const states = statesQuery.data;
   const cfg = configQuery.data;
@@ -1033,6 +1045,13 @@ export default function HomeAssistant() {
         .filter((e) => e.entity_id.startsWith('light.'))
         .sort((a, b) => friendlyName(a).localeCompare(friendlyName(b))),
     [states],
+  );
+
+  // Lights grouped per room (HA areas); unassigned lights land in a final
+  // "Unassigned" bucket.
+  const lightRooms = useMemo(
+    () => groupByRoom(lights, registriesQuery.data),
+    [lights, registriesQuery.data],
   );
 
   // Visible sensors, honoring the settings-page toggles.
@@ -1064,14 +1083,15 @@ export default function HomeAssistant() {
     [prefs, states],
   );
 
-  const grouped = useMemo(() => {
+  // Split remaining entities per tab: AC (Climate), Pi-hole (Pi-hole), and
+  // every other mapped domain renders as a grouped table card under Overview.
+  const { acEntities, piholeEntities, otherGroups } = useMemo(() => {
     const map = new Map<string, HaEntity[]>();
     const acList: HaEntity[] = [];
     const piholeList: HaEntity[] = [];
     for (const e of states ?? []) {
       const domain = e.entity_id.split('.')[0] ?? '';
-      // Lights, sensors and binary sensors render as individual cards (their
-      // own grids above); every other domain lands in a grouped table card.
+      // Lights, sensors and binary sensors render as their own grids above.
       if (domain === 'light' || domain === 'sensor' || domain === 'binary_sensor') continue;
       // Nextcloud + the hidden domains are dropped from the dashboard.
       if (isNextcloud(e) || HIDDEN_DOMAINS.has(domain)) continue;
@@ -1095,17 +1115,8 @@ export default function HomeAssistant() {
       .map((d) => ({
         title: DOMAIN_LABELS[d] ?? d,
         entities: map.get(d) ?? [],
-        wide: false as const,
       }));
-    return [
-      ...(acList.length > 0
-        ? [{ title: 'Air Conditioners', entities: acList, wide: true as const }]
-        : []),
-      ...(piholeList.length > 0
-        ? [{ title: 'Pi-hole', entities: piholeList, wide: true as const }]
-        : []),
-      ...ordered,
-    ];
+    return { acEntities: acList, piholeEntities: piholeList, otherGroups: ordered };
   }, [states]);
 
   const total = states?.length ?? 0;
@@ -1116,6 +1127,7 @@ export default function HomeAssistant() {
 
   const handleRefresh = () => {
     void statesQuery.refetch();
+    void registriesQuery.refetch();
   };
 
   return (
@@ -1197,114 +1209,170 @@ export default function HomeAssistant() {
         </Card>
       )}
 
-      {/* Lights — grid of compact M3 control cards */}
-      {lights.length > 0 && (
-        <Box sx={{ mt: 3 }}>
-          <Typography variant="h6" sx={{ mb: 1.5 }}>
-            Lights
-          </Typography>
-          <Box
-            sx={{
-              display: 'grid',
-              gap: 1.5,
-              gridTemplateColumns: {
-                xs: '1fr',
-                sm: 'repeat(2, 1fr)',
-                lg: 'repeat(3, 1fr)',
-              },
-            }}
-          >
-            {lights.map((e) => (
-              <LightCard
-                key={e.entity_id}
-                entity={e}
-                mutation={serviceMutation}
-                onError={(m) => setNotice(m)}
-              />
-            ))}
-          </Box>
-        </Box>
-      )}
-
-      {/* Binary Sensors — read-only cards showing On/Off */}
-      {binarySensors.length > 0 && (
-        <Box sx={{ mt: 3 }}>
-          <Typography variant="h6" sx={{ mb: 1.5 }}>
-            Binary Sensors
-          </Typography>
-          <Box
-            sx={{
-              display: 'grid',
-              gap: 1.5,
-              gridTemplateColumns: {
-                xs: '1fr',
-                sm: 'repeat(2, 1fr)',
-                lg: 'repeat(3, 1fr)',
-              },
-            }}
-          >
-            {binarySensors.map((e) => (
-              <StatusCard key={e.entity_id} entity={e} />
-            ))}
-          </Box>
-        </Box>
-      )}
-
-      {/* Sensors — read-only cards, visibility controlled in settings */}
-      {sensors.length > 0 && (
-        <Box sx={{ mt: 3 }}>
-          <Typography variant="h6" sx={{ mb: 1.5 }}>
-            Sensors
-          </Typography>
-          <Box
-            sx={{
-              display: 'grid',
-              gap: 1.5,
-              gridTemplateColumns: {
-                xs: '1fr',
-                sm: 'repeat(2, 1fr)',
-                lg: 'repeat(3, 1fr)',
-              },
-            }}
-          >
-            {sensors.map((e) => (
-              <StatusCard key={e.entity_id} entity={e} />
-            ))}
-          </Box>
-        </Box>
-      )}
-
-      {/* Entity groups */}
-      <Box
-        sx={{
-          display: 'grid',
-          gap: 3,
-          mt: 3,
-          gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' },
-        }}
+      <Tabs
+        value={tab}
+        onChange={(_e, value) => setTab(value as 'overview' | 'climate' | 'pihole')}
+        sx={{ borderBottom: 1, borderColor: 'surface.divide', mb: 2 }}
       >
-        {grouped.map((g) =>
-          g.wide && g.title === 'Air Conditioners' ? (
-            <Box key={g.title} sx={{ gridColumn: '1 / -1' }}>
-              <AirConditionerPanel
-                entities={g.entities}
-                mutation={serviceMutation}
-                onError={(m) => setNotice(m)}
-              />
+        <Tab label="Overview" value="overview" />
+        <Tab label="Climate" value="climate" />
+        <Tab label="Pi-hole" value="pihole" />
+      </Tabs>
+
+      {tab === 'overview' && (
+        <>
+          {/* Lights — grouped per room (HA areas), unassigned last */}
+          {lightRooms.length > 0 && (
+            <Box sx={{ mt: 3 }}>
+              <Typography variant="h6" sx={{ mb: 1.5 }}>
+                Lights
+              </Typography>
+              {lightRooms.map((room) => {
+                const onCount = room.entities.filter(
+                  (e) => e.state === 'on' && !UNAVAILABLE_STATES.has(e.state),
+                ).length;
+                return (
+                  <Box key={room.room} sx={{ mb: 2.5 }}>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: 1,
+                        mb: 1,
+                      }}
+                    >
+                      <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                        {room.room}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {room.entities.length}{' '}
+                        {room.entities.length === 1 ? 'light' : 'lights'}
+                        {onCount > 0 && ` · ${onCount} on`}
+                      </Typography>
+                    </Box>
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gap: 1.5,
+                        gridTemplateColumns: {
+                          xs: '1fr',
+                          sm: 'repeat(2, 1fr)',
+                          lg: 'repeat(3, 1fr)',
+                        },
+                      }}
+                    >
+                      {room.entities.map((e) => (
+                        <LightCard
+                          key={e.entity_id}
+                          entity={e}
+                          mutation={serviceMutation}
+                          onError={(m) => setNotice(m)}
+                        />
+                      ))}
+                    </Box>
+                  </Box>
+                );
+              })}
             </Box>
-          ) : g.wide && g.title === 'Pi-hole' ? (
-            <Box key={g.title} sx={{ gridColumn: '1 / -1' }}>
-              <PiholePanel
-                entities={g.entities}
-                mutation={serviceMutation}
-                onError={(m) => setNotice(m)}
-              />
+          )}
+
+          {/* Sensors — read-only cards, visibility controlled in settings */}
+          {sensors.length > 0 && (
+            <Box sx={{ mt: 3 }}>
+              <Typography variant="h6" sx={{ mb: 1.5 }}>
+                Sensors
+              </Typography>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gap: 1.5,
+                  gridTemplateColumns: {
+                    xs: '1fr',
+                    sm: 'repeat(2, 1fr)',
+                    lg: 'repeat(3, 1fr)',
+                  },
+                }}
+              >
+                {sensors.map((e) => (
+                  <StatusCard key={e.entity_id} entity={e} />
+                ))}
+              </Box>
             </Box>
+          )}
+
+          {/* Binary Sensors — read-only cards showing On/Off */}
+          {binarySensors.length > 0 && (
+            <Box sx={{ mt: 3 }}>
+              <Typography variant="h6" sx={{ mb: 1.5 }}>
+                Binary Sensors
+              </Typography>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gap: 1.5,
+                  gridTemplateColumns: {
+                    xs: '1fr',
+                    sm: 'repeat(2, 1fr)',
+                    lg: 'repeat(3, 1fr)',
+                  },
+                }}
+              >
+                {binarySensors.map((e) => (
+                  <StatusCard key={e.entity_id} entity={e} />
+                ))}
+              </Box>
+            </Box>
+          )}
+
+          {/* Remaining mapped domains as grouped tables */}
+          {otherGroups.length > 0 && (
+            <Box
+              sx={{
+                display: 'grid',
+                gap: 3,
+                mt: 3,
+                gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' },
+              }}
+            >
+              {otherGroups.map((g) => (
+                <GroupCard key={g.title} title={g.title} entities={g.entities} />
+              ))}
+            </Box>
+          )}
+        </>
+      )}
+
+      {tab === 'climate' && (
+        <Box sx={{ mt: 3, maxWidth: 760 }}>
+          {acEntities.length > 0 ? (
+            <AirConditionerPanel
+              entities={acEntities}
+              mutation={serviceMutation}
+              onError={(m) => setNotice(m)}
+            />
           ) : (
-            <GroupCard key={g.title} title={g.title} entities={g.entities} />
-          ),
-        )}
-      </Box>
+            <Typography variant="body1" color="text.secondary">
+              No climate entities found.
+            </Typography>
+          )}
+        </Box>
+      )}
+
+      {tab === 'pihole' && (
+        <Box sx={{ mt: 3, maxWidth: 760 }}>
+          {piholeEntities.length > 0 ? (
+            <PiholePanel
+              entities={piholeEntities}
+              mutation={serviceMutation}
+              onError={(m) => setNotice(m)}
+            />
+          ) : (
+            <Typography variant="body1" color="text.secondary">
+              No Pi-hole entities found.
+            </Typography>
+          )}
+        </Box>
+      )}
 
       {!loading && total === 0 && (
         <Box sx={{ py: 6, textAlign: 'center' }}>

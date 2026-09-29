@@ -7,16 +7,25 @@ import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 // upstreams see their normal paths (/api/...). Request `Origin`/`Referer`
 // headers are dropped because these hops are server-to-server and upstreams
 // (Grafana, HA) reject unknown browser origins.
-function apiProxy(target: string, prefix: string): ProxyOptions {
+function apiProxy(
+  target: string,
+  prefix: string,
+  websocket = false,
+): ProxyOptions {
   return {
     target,
     changeOrigin: true,
+    ws: websocket,
     rewrite: (p) => p.replace(new RegExp(`^${prefix}`), ''),
     configure: (proxy) => {
-      proxy.on('proxyReq', (proxyReq) => {
+      const stripOrigin = (proxyReq: { removeHeader: (h: string) => void }) => {
         proxyReq.removeHeader('origin');
         proxyReq.removeHeader('referer');
-      });
+      };
+      proxy.on('proxyReq', stripOrigin);
+      // WebSocket upgrades use a different event name; drop origin/referer
+      // there too so upstream HA sees a server-to-server handshake.
+      proxy.on('proxyReqWs', stripOrigin);
     },
   };
 }
@@ -32,7 +41,7 @@ export default defineConfig(({ mode }) => {
       // (VITE_GRAFANA_URL / VITE_HA_URL) server-to-server instead.
       proxy: {
         '/vicdash-api': apiProxy(env.VITE_GRAFANA_URL || 'http://host.docker.internal:30001', '/vicdash-api'),
-        '/vicdash-ha': apiProxy(env.VITE_HA_URL || 'http://host.docker.internal:8123', '/vicdash-ha'),
+        '/vicdash-ha': apiProxy(env.VITE_HA_URL || 'http://host.docker.internal:8123', '/vicdash-ha', true),
       },
     },
   };
