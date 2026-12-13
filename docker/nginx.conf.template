@@ -1,0 +1,45 @@
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 8080;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Runtime config; never cache (tokens are injected per container).
+    location = /config.js {
+        add_header Cache-Control "no-store";
+    }
+
+    # Grafana API. The browser calls same-origin /vicdash-api; the token is
+    # added here so it never ships in the JS bundle.
+    location /vicdash-api/ {
+        proxy_pass ${GRAFANA_UPSTREAM}/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Authorization "Bearer ${GRAFANA_TOKEN}";
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+    }
+
+    # Home Assistant REST + WebSocket. The browser sends the token because HA's
+    # WebSocket auth message requires it, so it is not injected here.
+    location /vicdash-ha/ {
+        proxy_pass ${HA_URL}/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Origin "";
+        proxy_set_header Referer "";
+        proxy_read_timeout 1h;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

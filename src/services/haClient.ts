@@ -6,22 +6,23 @@ import type {
   HaRegistryEntity,
   HaRooms,
 } from '../types/homeAssistant';
+import { runtimeEnv } from './runtimeEnv';
 
 /**
- * Runtime configuration for the Home Assistant client, read from Vite env vars
- * (prefixed with `VITE_` so they are safely bundled into the client):
+ * Runtime configuration for the Home Assistant client.
+ *
+ * In a container the values come from `window.__VICDASH_ENV__` (generated at
+ * startup, see `docker/config.js.template`); in development they fall back to
+ * the Vite env vars:
  *
  *   VITE_HA_URL         - upstream Home Assistant base URL. In dev the Vite
  *                         dev server proxies `/vicdash-ha` to this URL
  *                         (see vite.config.ts).
  *   VITE_HA_TOKEN       - long-lived access token. Create one in Home
  *                         Assistant: Profile > Security > Long-lived access
- *                         tokens. Read-only: this dashboard never calls
- *                         services, so a token without write rights is fine.
+ *                         tokens.
  *   VITE_HA_PROXY_BASE  - base path the client calls. Defaults to the
- *                         same-origin `/vicdash-ha` (works with the dev
- *                         proxy). Set to an absolute URL only if your
- *                         production web server already proxies the API.
+ *                         same-origin `/vicdash-ha`.
  */
 export interface HaClientConfig {
   baseUrl: string;
@@ -29,8 +30,13 @@ export interface HaClientConfig {
 }
 
 export function loadHaConfig(): HaClientConfig {
-  const baseUrl = (import.meta.env.VITE_HA_PROXY_BASE ?? '/vicdash-ha').replace(/\/$/, '');
-  const token = import.meta.env.VITE_HA_TOKEN ?? '';
+  const runtime = runtimeEnv();
+  const baseUrl = (
+    runtime.HA_PROXY_BASE ??
+    import.meta.env.VITE_HA_PROXY_BASE ??
+    '/vicdash-ha'
+  ).replace(/\/$/, '');
+  const token = runtime.HA_TOKEN ?? import.meta.env.VITE_HA_TOKEN ?? '';
   return { baseUrl, token };
 }
 

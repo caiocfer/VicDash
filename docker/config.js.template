@@ -1,0 +1,3 @@
+window.__VICDASH_ENV__ = {
+  HA_TOKEN: "${HA_TOKEN}"
+};

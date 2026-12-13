@@ -6,13 +6,15 @@ import type {
   GrafanaQueryResults,
   GrafanaTimeRange,
 } from '../types/grafana';
+import { runtimeEnv } from './runtimeEnv';
 
 /**
  * Runtime configuration for the Grafana client.
  *
- * Values are read from Vite environment variables (prefixed with `VITE_` so they
- * are safely bundled into the client). Sensible defaults are provided so the
- * app still boots in a local/offline state.
+ * In a container the base path can come from `window.__VICDASH_ENV__`; the
+ * bearer token is normally injected by nginx (see `docker/nginx.conf.template`)
+ * and therefore never reaches the browser. Development falls back to the Vite
+ * env vars:
  *
  *   VITE_GRAFANA_URL         - upstream Grafana base URL. In dev, the Vite
  *                              dev server proxies `/vicdash-api` to this URL
@@ -22,9 +24,7 @@ import type {
  *   VITE_GRAFANA_DSUID       - default datasource UID (optional; empty routes to
  *                              Grafana's single/default datasource)
  *   VITE_GRAFANA_PROXY_BASE  - base path the client calls. Defaults to the
- *                              same-origin `/vicdash-api` (works with the dev
- *                              proxy). Set to an absolute URL only if your
- *                              production web server already proxies the API.
+ *                              same-origin `/vicdash-api`.
  */
 export interface GrafanaConfig {
   baseUrl: string;
@@ -33,12 +33,15 @@ export interface GrafanaConfig {
 }
 
 export function loadGrafanaConfig(): GrafanaConfig {
+  const runtime = runtimeEnv();
   // Same-origin relative base: in dev this hits the Vite proxy (no CORS), and in
-  // production it works when the web server proxies the same path upstream.
+  // production nginx proxies the same path upstream.
   const baseUrl = (
-    import.meta.env.VITE_GRAFANA_PROXY_BASE ?? '/vicdash-api'
+    runtime.GRAFANA_PROXY_BASE ??
+    import.meta.env.VITE_GRAFANA_PROXY_BASE ??
+    '/vicdash-api'
   ).replace(/\/$/, '');
-  const token = import.meta.env.VITE_GRAFANA_TOKEN ?? '';
+  const token = runtime.GRAFANA_TOKEN ?? import.meta.env.VITE_GRAFANA_TOKEN ?? '';
   // Empty by design: when unset, queries route to Grafana's single/default datasource.
   const datasourceUid = (import.meta.env.VITE_GRAFANA_DSUID ?? '').replace(/^\s+|\s+$/g, '');
   return { baseUrl, token, datasourceUid };
