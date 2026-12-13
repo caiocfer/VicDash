@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, type UseMutationResult } from '@tanstack/react-query';
 import { keyframes } from '@emotion/react';
 import Box from '@mui/material/Box';
@@ -11,7 +11,6 @@ import IconButton from '@mui/material/IconButton';
 import LinearProgress from '@mui/material/LinearProgress';
 import Slider from '@mui/material/Slider';
 import Snackbar from '@mui/material/Snackbar';
-import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -21,13 +20,25 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { RefreshCw, Server, Lightbulb, Power, Minus, Plus, Activity, Settings } from 'lucide-react';
+import {
+  RefreshCw,
+  Server,
+  Lightbulb,
+  Power,
+  Minus,
+  Plus,
+  Activity,
+  Gauge,
+  Tv,
+  Wind,
+  Box as BoxIcon,
+  Settings,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { haClient, HaApiError } from '../services/haClient';
 import {
   ACTIVE_STATES,
-  DOMAIN_ORDER,
   HIDDEN_DOMAINS,
   UNAVAILABLE_STATES,
   friendlyName,
@@ -35,10 +46,10 @@ import {
   isAirConditioner,
   isNextcloud,
   isPihole,
+  isShownOnHaTab,
   stateText,
 } from '../services/haHelpers';
 import {
-  isSensorVisible,
   loadPreferences,
   type HaPreferences,
 } from '../services/haPreferences';
@@ -51,24 +62,6 @@ const spin = keyframes`
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 `;
-
-const DOMAIN_LABELS: Record<string, string> = {
-  light: 'Lights',
-  switch: 'Switches',
-  fan: 'Fans',
-  climate: 'Climate',
-  media_player: 'Media Players',
-  cover: 'Covers',
-  lock: 'Locks',
-  script: 'Scripts',
-  input_boolean: 'Input Booleans',
-  number: 'Numbers',
-  select: 'Selects',
-  button: 'Buttons',
-  vacuum: 'Vacuum',
-  humidifier: 'Humidifiers',
-  water_heater: 'Water Heaters',
-};
 
 /** Dot + text colors for a given state. */
 function stateColor(state: string): string {
@@ -138,56 +131,83 @@ interface ServiceCall {
   data: Record<string, unknown>;
 }
 
+/** Line icon element for a row's domain (read-only area rows). */
+function rowIcon(domain: string): ReactNode {
+  const Element =
+    domain === 'binary_sensor'
+      ? Activity
+      : domain === 'sensor'
+        ? Gauge
+        : domain === 'switch'
+          ? Power
+          : domain === 'fan'
+            ? Wind
+            : domain === 'media_player'
+              ? Tv
+              : BoxIcon;
+  return <Element size={16} />;
+}
+
 /**
- * Read-only M3 tile for a binary sensor or sensor: icon colored by state,
- * friendly name, and rich state text. Used in the Binary Sensors and Sensors
- * grids (binary sensors show On/Off; sensors show their measurement).
+ * Compact read-only row for a sensor / binary sensor (also covers any other
+ * domain without dedicated controls): icon tile colored by state + rich state
+ * text. Used inside the per-area cards on the Overview tab.
  */
-function StatusCard({ entity }: { entity: HaEntity }) {
+function StatusRow({ entity }: { entity: HaEntity }) {
   const domain = entity.entity_id.split('.')[0];
   const on = entity.state === 'on';
-  const unavailable = UNAVAILABLE_STATES.has(entity.state);
   const active = ACTIVE_STATES.has(entity.state);
+  const unavailable = UNAVAILABLE_STATES.has(entity.state);
   return (
-    <Card sx={{ opacity: unavailable ? 0.55 : 1 }}>
-      <CardContent sx={{ px: 2, py: 1.5 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-          <Box
-            sx={{
-              width: 36,
-              height: 36,
-              borderRadius: '50%',
-              flex: 'none',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              bgcolor: on ? 'primary.main' : 'surface.variant',
-              color: on ? 'primary.contrastText' : active ? 'success.main' : 'text.disabled',
-              boxShadow: on ? '0 0 16px -6px #cba6f7' : 'none',
-            }}
-          >
-            {domain === 'binary_sensor' ? (
-              <Activity size={18} />
-            ) : (
-              <Lightbulb size={18} />
-            )}
-          </Box>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
-              {friendlyName(entity)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {unavailable ? 'Unavailable' : stateText(entity)}
-            </Typography>
-          </Box>
-        </Box>
-      </CardContent>
-    </Card>
+    <Box
+      sx={{
+        px: 0.5,
+        py: 1,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.25,
+        opacity: unavailable ? 0.55 : 1,
+      }}
+    >
+      <Box
+        sx={{
+          width: 28,
+          height: 28,
+          borderRadius: '50%',
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          bgcolor: on ? 'primary.main' : 'surface.variant',
+          color: on ? 'primary.contrastText' : active ? 'success.main' : 'text.disabled',
+          boxShadow: on ? '0 0 16px -6px #cba6f7' : 'none',
+        }}
+      >
+        {rowIcon(domain)}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
+          {friendlyName(entity)}
+        </Typography>
+      </Box>
+      <Typography
+        variant="body2"
+        noWrap
+        color={unavailable ? 'text.disabled' : on || active ? 'success.main' : 'text.secondary'}
+        sx={{ fontWeight: 600, flex: 'none' }}
+      >
+        {unavailable ? 'Unavailable' : stateText(entity)}
+      </Typography>
+    </Box>
   );
 }
 
-/** One light on its own M3 card: on/off switch + brightness slider. */
-function LightCard({
+/**
+ * One light as a clickable row inside its area card: the whole row toggles
+ * the light on/off (no switch), and a brightness bar appears while the light
+ * is on. Dragging the bar only changes brightness — it never toggles.
+ */
+function LightRow({
   entity,
   mutation,
   onError,
@@ -220,6 +240,7 @@ function LightCard({
   const disabled = mutation.isPending || unavailable;
 
   const toggle = () => {
+    if (disabled) return;
     const next = !on;
     setOverride({ on: next, brightness: override?.brightness });
     mutation.mutate(
@@ -256,93 +277,390 @@ function LightCard({
   };
 
   return (
-    <Card
+    <Box
+      role="button"
+      tabIndex={0}
+      onClick={toggle}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
+          e.preventDefault();
+          toggle();
+        }
+      }}
       sx={{
+        px: 0.5,
+        py: 1,
+        cursor: disabled ? 'default' : 'pointer',
         opacity: unavailable ? 0.55 : 1,
-        transition: 'transform 150ms ease',
-        '&:hover': { transform: unavailable ? undefined : 'translateY(-1px)' },
+        borderRadius: 2,
+        transition: 'background-color 150ms ease',
+        '&:hover': { bgcolor: disabled ? 'transparent' : 'surface.variant' },
       }}
     >
-      <CardContent sx={{ px: 2, py: 1.75 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-          {/* M3 tonal icon tile — clickable, toggles the light like the switch */}
-          <IconButton
-            aria-label={`Toggle ${friendlyName(entity)}`}
-            onClick={toggle}
-            disabled={disabled}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+        {/* M3 tonal icon tile — static, the row itself is the toggle */}
+        <Box
+          sx={{
+            width: 28,
+            height: 28,
+            borderRadius: '50%',
+            flex: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: on ? 'primary.main' : 'surface.variant',
+            color: on ? 'primary.contrastText' : 'text.disabled',
+            boxShadow: on ? '0 0 16px -6px #cba6f7' : 'none',
+            transition:
+              'background-color 200ms ease, color 200ms ease, box-shadow 200ms ease',
+          }}
+        >
+          <Lightbulb size={16} />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
+            {friendlyName(entity)}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap>
+            {unavailable
+              ? 'Unavailable'
+              : on
+                ? hasBrightness
+                  ? `${pct}%`
+                  : 'On'
+                : 'Off'}
+          </Typography>
+        </Box>
+      </Box>
+      {hasBrightness && on && !unavailable && (
+        <Box
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          sx={{ mt: 0.75, position: 'relative' }}
+        >
+          {/* Level-style bar (LinearProgress look) */}
+          <LinearProgress
+            variant="determinate"
+            value={pct}
+            color="primary"
+            sx={{ height: 6, borderRadius: 999 }}
+          />
+          {/* Invisible slider overlaid on the bar for drag interaction */}
+          <Slider
+            aria-label={`${friendlyName(entity)} brightness`}
+            size="small"
+            value={pct}
+            min={1}
+            max={100}
+            valueLabelDisplay="auto"
+            onChange={(_, v) => setDrag(Array.isArray(v) ? v[0] : v)}
+            onChangeCommitted={(e, v) => {
+              setDrag(null);
+              setBrightness(e, v);
+            }}
+            disabled={mutation.isPending}
             sx={{
-              width: 36,
-              height: 36,
-              p: 0,
-              bgcolor: on ? 'primary.main' : 'surface.variant',
-              color: on ? 'primary.contrastText' : 'text.disabled',
-              boxShadow: on ? '0 0 16px -6px #cba6f7' : 'none',
-              transition:
-                'background-color 200ms ease, color 200ms ease, box-shadow 200ms ease',
-              '&:hover': {
-                bgcolor: on ? 'primary.dark' : 'surface.default',
+              position: 'absolute',
+              inset: 0,
+              color: 'primary.main',
+              '& .MuiSlider-rail, & .MuiSlider-track': { display: 'none' },
+              '& .MuiSlider-thumb': {
+                width: 14,
+                height: 14,
+                opacity: 0,
+                transition: 'opacity 120ms ease',
+              },
+              '&:hover .MuiSlider-thumb, &:active .MuiSlider-thumb, &.Mui-focusVisible .MuiSlider-thumb': {
+                opacity: 1,
               },
             }}
-          >
-            <Lightbulb size={18} />
-          </IconButton>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
-              {friendlyName(entity)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {unavailable
-                ? 'Unavailable'
-                : on
-                  ? hasBrightness
-                    ? `${pct}%`
-                    : 'On'
-                  : 'Off'}
-            </Typography>
-          </Box>
-          <Switch checked={on} onChange={toggle} disabled={disabled} size="small" />
+          />
         </Box>
-        {hasBrightness && on && !unavailable && (
-          <Box sx={{ mt: 1, position: 'relative' }}>
-            {/* Level-style bar (LinearProgress look) */}
-            <LinearProgress
-              variant="determinate"
-              value={pct}
-              color="primary"
-              sx={{ height: 6, borderRadius: 999 }}
-            />
-            {/* Invisible slider overlaid on the bar for drag interaction */}
-            <Slider
-              aria-label={`${friendlyName(entity)} brightness`}
-              size="small"
-              value={pct}
-              min={1}
-              max={100}
-              valueLabelDisplay="auto"
-              onChange={(_, v) => setDrag(Array.isArray(v) ? v[0] : v)}
-              onChangeCommitted={(e, v) => {
-                setDrag(null);
-                setBrightness(e, v);
-              }}
-              disabled={mutation.isPending}
+      )}
+    </Box>
+  );
+}
+
+/** Display order of entity kinds within an area card (lights first). */
+/**
+ * One air conditioner as a clickable row inside its area card — same pattern
+ * as the lights: the whole row toggles power. Turning it on restores the last
+ * non-off mode (falling back to `cool`). The status line shows the target
+ * temperature, the room temperature, and the filter status when available.
+ */
+function AcRow({
+  climate,
+  related,
+  mutation,
+  onError,
+}: {
+  climate: HaEntity;
+  related: HaEntity[];
+  mutation: UseMutationResult<void, Error, ServiceCall, unknown>;
+  onError: (message: string) => void;
+}) {
+  const [override, setOverride] = useState<string | null>(null);
+  const unavailable = climate.state === 'unavailable';
+
+  const hvacMode = override ?? climate.state;
+  const isOn = hvacMode !== 'off' && hvacMode !== 'unavailable';
+
+  // Drop the optimistic mode once the server confirms the new state.
+  useEffect(() => {
+    setOverride(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [climate.state]);
+
+  const disabled = mutation.isPending || unavailable;
+
+  const modes = (climate.attributes.hvac_modes as string[] | undefined) ?? [];
+  const target =
+    climate.attributes.temperature != null ? Number(climate.attributes.temperature) : null;
+  const current =
+    climate.attributes.current_temperature != null
+      ? Number(climate.attributes.current_temperature)
+      : null;
+
+  const filter = related.find(
+    (e) =>
+      (e.entity_id.startsWith('sensor.') || e.entity_id.startsWith('binary_sensor.')) &&
+      /filtro|filter/i.test(`${e.entity_id} ${friendlyName(e)}`),
+  );
+
+  const toggle = () => {
+    if (disabled) return;
+    const next = isOn
+      ? 'off'
+      : // Power-on mode: restore the last listed mode, falling back to cool.
+        modes.find((m) => m !== 'off' && m !== 'auto') ??
+        modes.find((m) => m !== 'off') ??
+        'cool';
+    setOverride(next);
+    mutation.mutate(
+      {
+        domain: 'climate',
+        service: 'set_hvac_mode',
+        data: { entity_id: climate.entity_id, hvac_mode: next },
+      },
+      {
+        onError: (e) => {
+          setOverride(null);
+          onError(`Failed to toggle ${friendlyName(climate)}: ${e.message}`);
+        },
+      },
+    );
+  };
+
+  // Status line is always shown (target / room / filter), even while off —
+  // only the icon tile and text color reflect the power state.
+  const parts: string[] = [];
+  if (target != null && Number.isFinite(target)) parts.push(`${target.toFixed(1)}° target`);
+  if (current != null && Number.isFinite(current)) parts.push(`${current.toFixed(1)}° room`);
+  if (filter && !UNAVAILABLE_STATES.has(filter.state)) {
+    parts.push(
+      filter.entity_id.startsWith('binary_sensor.')
+        ? `filter ${filter.state === 'on' ? 'clean needed' : 'clean'}`
+        : `filter ${stateText(filter)}`,
+    );
+  }
+  const caption = unavailable
+    ? 'Unavailable'
+    : parts.length > 0
+      ? parts.join(' · ')
+      : isOn
+        ? 'On'
+        : 'Off';
+
+  return (
+    <Box
+      role="button"
+      tabIndex={0}
+      onClick={toggle}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
+          e.preventDefault();
+          toggle();
+        }
+      }}
+      sx={{
+        px: 0.5,
+        py: 1,
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: unavailable ? 0.55 : 1,
+        borderRadius: 2,
+        transition: 'background-color 150ms ease',
+        '&:hover': { bgcolor: disabled ? 'transparent' : 'surface.variant' },
+      }}
+    >
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+        {/* M3 tonal icon tile — static; the row itself toggles power */}
+        <Box
+          sx={{
+            width: 28,
+            height: 28,
+            borderRadius: '50%',
+            flex: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: isOn ? 'primary.main' : 'surface.variant',
+            color: isOn ? 'primary.contrastText' : 'text.disabled',
+            boxShadow: isOn ? '0 0 16px -6px #cba6f7' : 'none',
+            transition:
+              'background-color 200ms ease, color 200ms ease, box-shadow 200ms ease',
+          }}
+        >
+          <Power size={16} />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
+            {friendlyName(climate)}
+          </Typography>
+          <Typography
+            variant="caption"
+            noWrap
+            color={isOn ? 'success.main' : 'text.secondary'}
+          >
+            {caption}
+          </Typography>
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
+const ENTITY_GROUP_ORDER: Record<string, number> = {
+  light: 0,
+  binary_sensor: 1,
+  sensor: 2,
+};
+
+/**
+ * One area (room) on the Overview tab: header + every visible entity assigned
+ * to it as a row — lights and air conditioners are clickable controls,
+ * everything else is a read-only state row.
+ */
+function AreaCard({
+  room,
+  entities,
+  mutation,
+  onError,
+}: {
+  room: string;
+  entities: HaEntity[];
+  mutation: UseMutationResult<void, Error, ServiceCall, unknown>;
+  onError: (message: string) => void;
+}) {
+  const acGroup = entities.filter((e) => isAirConditioner(e));
+  const rest = entities.filter((e) => !isAirConditioner(e));
+  const rows = [...rest].sort((a, b) => {
+    const ra = ENTITY_GROUP_ORDER[a.entity_id.split('.')[0]] ?? 99;
+    const rb = ENTITY_GROUP_ORDER[b.entity_id.split('.')[0]] ?? 99;
+    return ra !== rb ? ra - rb : friendlyName(a).localeCompare(friendlyName(b));
+  });
+  const climates = acGroup.filter((e) => e.entity_id.startsWith('climate.'));
+  const activeCount = entities.filter(
+    (e) => ACTIVE_STATES.has(e.state) && !UNAVAILABLE_STATES.has(e.state),
+  ).length;
+  const lit = activeCount > 0;
+
+  // First temperature reading available in this area (e.g. "23°").
+  const temp = (() => {
+    for (const e of entities) {
+      const unit = e.attributes.unit_of_measurement;
+      if (
+        typeof unit === 'string' &&
+        /(°|º)?\s*[cCfF]$/.test(unit.trim()) &&
+        !UNAVAILABLE_STATES.has(e.state) &&
+        Number.isFinite(Number(e.state))
+      ) {
+        return `${Number(e.state).toFixed(0)}°`;
+      }
+    }
+    return null;
+  })();
+
+  const combined: Array<{ key: string; node: ReactNode }> = [
+    ...climates.map((c) => ({
+      key: c.entity_id,
+      node: (
+        <AcRow
+          climate={c}
+          related={acGroup}
+          mutation={mutation}
+          onError={onError}
+        />
+      ),
+    })),
+    ...rows.map((e) => ({
+      key: e.entity_id,
+      node:
+        e.entity_id.startsWith('light.') ? (
+          <LightRow entity={e} mutation={mutation} onError={onError} />
+        ) : (
+          <StatusRow entity={e} />
+        ),
+    })),
+  ];
+
+  return (
+    <Card>
+      <CardContent sx={{ p: 1.5 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            gap: 1,
+            px: 0.5,
+            mb: 0.75,
+          }}
+        >
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 0.75,
+              minWidth: 0,
+            }}
+          >
+            {/* Room name glows while anything in the area is active */}
+            <Typography
+              variant="subtitle1"
+              noWrap
               sx={{
-                position: 'absolute',
-                inset: 0,
-                color: 'primary.main',
-                '& .MuiSlider-rail, & .MuiSlider-track': { display: 'none' },
-                '& .MuiSlider-thumb': {
-                  width: 14,
-                  height: 14,
-                  opacity: 0,
-                  transition: 'opacity 120ms ease',
-                },
-                '&:hover .MuiSlider-thumb, &:active .MuiSlider-thumb, &.Mui-focusVisible .MuiSlider-thumb': {
-                  opacity: 1,
-                },
+                fontWeight: 700,
+                color: lit ? 'primary.main' : 'text.primary',
+                textShadow: lit ? '0 0 14px rgba(203, 166, 247, 0.6)' : 'none',
+                transition: 'color 200ms ease, text-shadow 200ms ease',
               }}
-            />
+            >
+              {room}
+            </Typography>
+            {temp && (
+              <Typography variant="caption" color="text.secondary" noWrap>
+                {temp}
+              </Typography>
+            )}
           </Box>
-        )}
+          <Typography variant="caption" color="text.secondary" noWrap>
+            {activeCount > 0 && `${activeCount} on / `}
+            {entities.length} {entities.length === 1 ? 'entity' : 'entities'}
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+          {combined.map((item, i) => (
+            <Box
+              key={item.key}
+              sx={{
+                borderTop: i > 0 ? '1px solid' : 'none',
+                borderColor: 'surface.divide',
+              }}
+            >
+              {item.node}
+            </Box>
+          ))}
+        </Box>
       </CardContent>
     </Card>
   );
@@ -1039,61 +1357,26 @@ export default function HomeAssistant() {
   const states = statesQuery.data;
   const cfg = configQuery.data;
 
-  const lights = useMemo(
-    () =>
-      (states ?? [])
-        .filter((e) => e.entity_id.startsWith('light.'))
-        .sort((a, b) => friendlyName(a).localeCompare(friendlyName(b))),
-    [states],
-  );
+  // Everything shown on the Overview tab, grouped by HA area: lights and air
+  // conditioners (click to toggle), binary sensors, sensors, and any other
+  // mapped domain. Honoring the settings toggles per entity; Pi-hole stays on
+  // its own tab.
+  const areaGroups = useMemo(() => {
+    const overviewEntities = (states ?? []).filter(
+      (e) => !isPihole(e) && isShownOnHaTab(e, prefs),
+    );
+    return groupByRoom(overviewEntities, registriesQuery.data);
+  }, [states, prefs, registriesQuery.data]);
 
-  // Lights grouped per room (HA areas); unassigned lights land in a final
-  // "Unassigned" bucket.
-  const lightRooms = useMemo(
-    () => groupByRoom(lights, registriesQuery.data),
-    [lights, registriesQuery.data],
-  );
-
-  // Visible sensors, honoring the settings-page toggles.
-  const binarySensors = useMemo(
-    () =>
-      (states ?? [])
-        .filter(
-          (e) =>
-            e.entity_id.startsWith('binary_sensor.') &&
-            !isPihole(e) &&
-            !isNextcloud(e),
-        )
-        .sort((a, b) => friendlyName(a).localeCompare(friendlyName(b))),
-    [states],
-  );
-
-  const sensors = useMemo(
-    () =>
-      (states ?? [])
-        .filter(
-          (e) =>
-            e.entity_id.startsWith('sensor.') &&
-            !isPihole(e) &&
-            !isNextcloud(e) &&
-            !isAirConditioner(e) &&
-            isSensorVisible(prefs, e.entity_id),
-        )
-        .sort((a, b) => friendlyName(a).localeCompare(friendlyName(b))),
-    [prefs, states],
-  );
-
-  // Split remaining entities per tab: AC (Climate), Pi-hole (Pi-hole), and
-  // every other mapped domain renders as a grouped table card under Overview.
-  const { acEntities, piholeEntities, otherGroups } = useMemo(() => {
-    const map = new Map<string, HaEntity[]>();
+  // Split per their own tab: AC (Climate) and Pi-hole (Pi-hole).
+  const { acEntities, piholeEntities } = useMemo(() => {
     const acList: HaEntity[] = [];
     const piholeList: HaEntity[] = [];
     for (const e of states ?? []) {
-      const domain = e.entity_id.split('.')[0] ?? '';
-      // Lights, sensors and binary sensors render as their own grids above.
-      if (domain === 'light' || domain === 'sensor' || domain === 'binary_sensor') continue;
+      // Lights render in the area cards on Overview.
+      if (e.entity_id.startsWith('light.')) continue;
       // Nextcloud + the hidden domains are dropped from the dashboard.
+      const domain = e.entity_id.split('.')[0] ?? '';
       if (isNextcloud(e) || HIDDEN_DOMAINS.has(domain)) continue;
       // Air conditioners group together regardless of their domain.
       if (isAirConditioner(e)) {
@@ -1105,18 +1388,8 @@ export default function HomeAssistant() {
         piholeList.push(e);
         continue;
       }
-      if (!(DOMAIN_ORDER as readonly string[]).includes(domain)) continue;
-      const arr = map.get(domain);
-      if (arr) arr.push(e);
-      else map.set(domain, [e]);
     }
-    const ordered = (DOMAIN_ORDER as readonly string[])
-      .filter((d) => (map.get(d)?.length ?? 0) > 0)
-      .map((d) => ({
-        title: DOMAIN_LABELS[d] ?? d,
-        entities: map.get(d) ?? [],
-      }));
-    return { acEntities: acList, piholeEntities: piholeList, otherGroups: ordered };
+    return { acEntities: acList, piholeEntities: piholeList };
   }, [states]);
 
   const total = states?.length ?? 0;
@@ -1221,66 +1494,11 @@ export default function HomeAssistant() {
 
       {tab === 'overview' && (
         <>
-          {/* Lights — grouped per room (HA areas), unassigned last */}
-          {lightRooms.length > 0 && (
+          {/* Every visible entity, divided by area (HA rooms) */}
+          {areaGroups.length > 0 && (
             <Box sx={{ mt: 3 }}>
               <Typography variant="h6" sx={{ mb: 1.5 }}>
-                Lights
-              </Typography>
-              {lightRooms.map((room) => {
-                const onCount = room.entities.filter(
-                  (e) => e.state === 'on' && !UNAVAILABLE_STATES.has(e.state),
-                ).length;
-                return (
-                  <Box key={room.room} sx={{ mb: 2.5 }}>
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'baseline',
-                        gap: 1,
-                        mb: 1,
-                      }}
-                    >
-                      <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                        {room.room}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {room.entities.length}{' '}
-                        {room.entities.length === 1 ? 'light' : 'lights'}
-                        {onCount > 0 && ` · ${onCount} on`}
-                      </Typography>
-                    </Box>
-                    <Box
-                      sx={{
-                        display: 'grid',
-                        gap: 1.5,
-                        gridTemplateColumns: {
-                          xs: '1fr',
-                          sm: 'repeat(2, 1fr)',
-                          lg: 'repeat(3, 1fr)',
-                        },
-                      }}
-                    >
-                      {room.entities.map((e) => (
-                        <LightCard
-                          key={e.entity_id}
-                          entity={e}
-                          mutation={serviceMutation}
-                          onError={(m) => setNotice(m)}
-                        />
-                      ))}
-                    </Box>
-                  </Box>
-                );
-              })}
-            </Box>
-          )}
-
-          {/* Sensors — read-only cards, visibility controlled in settings */}
-          {sensors.length > 0 && (
-            <Box sx={{ mt: 3 }}>
-              <Typography variant="h6" sx={{ mb: 1.5 }}>
-                Sensors
+                Areas
               </Typography>
               <Box
                 sx={{
@@ -1293,50 +1511,16 @@ export default function HomeAssistant() {
                   },
                 }}
               >
-                {sensors.map((e) => (
-                  <StatusCard key={e.entity_id} entity={e} />
+                {areaGroups.map((area) => (
+                  <AreaCard
+                    key={area.room}
+                    room={area.room}
+                    entities={area.entities}
+                    mutation={serviceMutation}
+                    onError={(m) => setNotice(m)}
+                  />
                 ))}
               </Box>
-            </Box>
-          )}
-
-          {/* Binary Sensors — read-only cards showing On/Off */}
-          {binarySensors.length > 0 && (
-            <Box sx={{ mt: 3 }}>
-              <Typography variant="h6" sx={{ mb: 1.5 }}>
-                Binary Sensors
-              </Typography>
-              <Box
-                sx={{
-                  display: 'grid',
-                  gap: 1.5,
-                  gridTemplateColumns: {
-                    xs: '1fr',
-                    sm: 'repeat(2, 1fr)',
-                    lg: 'repeat(3, 1fr)',
-                  },
-                }}
-              >
-                {binarySensors.map((e) => (
-                  <StatusCard key={e.entity_id} entity={e} />
-                ))}
-              </Box>
-            </Box>
-          )}
-
-          {/* Remaining mapped domains as grouped tables */}
-          {otherGroups.length > 0 && (
-            <Box
-              sx={{
-                display: 'grid',
-                gap: 3,
-                mt: 3,
-                gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' },
-              }}
-            >
-              {otherGroups.map((g) => (
-                <GroupCard key={g.title} title={g.title} entities={g.entities} />
-              ))}
             </Box>
           )}
         </>

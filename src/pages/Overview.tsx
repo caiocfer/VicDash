@@ -372,9 +372,10 @@ export default function Overview() {
 
   // Lights summarized per room (HA areas) in Quick Status. Only rooms with at
   // least one light currently on are listed; the bulb glows exactly then.
+  // Honoring the settings toggles: the section can be switched off entirely.
   const roomTiles = useMemo(() => {
-    const allLights = (haStatesQuery.data ?? []).filter((e) =>
-      e.entity_id.startsWith('light.'),
+    const allLights = (haStatesQuery.data ?? []).filter(
+      (e) => e.entity_id.startsWith('light.') && isShownOnHaTab(e, haPrefs),
     );
     return groupByRoom(allLights, registriesQuery.data)
       .map(({ room, entities }) => ({
@@ -384,7 +385,7 @@ export default function Overview() {
         ).length,
       }))
       .filter((r) => r.onCount > 0);
-  }, [haStatesQuery.data, registriesQuery.data]);
+  }, [haStatesQuery.data, registriesQuery.data, haPrefs]);
 
   /** Room temperature, e.g. "24°", when a temperature sensor lives in the area. */
   const roomTemperature = (room: string): string | undefined => {

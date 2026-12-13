@@ -34,12 +34,25 @@ export function savePreferences(prefs: HaPreferences): void {
 }
 
 /**
- * Whether a sensor entity is visible on the dashboard. Sensors default to
- * visible; the settings page sets `false` for the ones to hide.
+ * Whether an individual entity is visible on the dashboard. Entities default
+ * to visible; the settings page sets `false` for the ones to hide. Used for
+ * every kind of entity (lights, binary sensors, sensors).
  */
-export function isSensorVisible(
+export function isEntityVisible(
   prefs: HaPreferences,
   entityId: string,
 ): boolean {
   return prefs[entityId] !== false;
+}
+
+/**
+ * Whether a whole section (lights / sensors / binary sensors) is enabled on
+ * the dashboard. Controlled by master toggles on the settings page, stored
+ * under `group.<domain>` keys; every other domain defaults to visible.
+ */
+export function isDomainVisible(
+  prefs: HaPreferences,
+  domain: string,
+): boolean {
+  return prefs[`group.${domain}`] !== false;
 }

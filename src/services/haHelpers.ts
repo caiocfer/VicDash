@@ -1,5 +1,9 @@
 import type { HaEntity, HaRooms } from '../types/homeAssistant';
-import { isSensorVisible, type HaPreferences } from './haPreferences';
+import {
+  isDomainVisible,
+  isEntityVisible,
+  type HaPreferences,
+} from './haPreferences';
 
 /**
  * Bucket name for entities whose device has no area assigned in the HA area
@@ -46,9 +50,8 @@ export function groupByRoom<T extends { entity_id: string }>(
 }
 
 /**
- * Domains rendered as a grouped table card on the Home Assistant page.
- * Everything not listed here is hidden (no "Other" bucket). Sensors and
- * binary sensors render in their own grids instead of a grouped table.
+ * Domains allowed through to the dashboard besides lights, sensors and binary
+ * sensors. Everything not listed here is hidden (no "Other" bucket).
  */
 export const DOMAIN_ORDER = [
   'light',
@@ -81,17 +84,19 @@ export const HIDDEN_DOMAINS = new Set([
 
 /**
  * True when an entity is actually rendered somewhere on the Home Assistant
- * page (lights grid, binary sensors grid, sensors grid honoring the settings
- * toggles, group tables, or the AC / Pi-hole panels). The Overview quick
- * status uses this so it only reports what the HA tab itself shows.
+ * page (area cards honoring the settings toggles, or the AC / Pi-hole panels).
+ * The Overview quick status uses this so it only reports what the HA tab shows.
  */
 export function isShownOnHaTab(e: HaEntity, prefs: HaPreferences): boolean {
   const domain = e.entity_id.split('.')[0] ?? '';
   if (isNextcloud(e) || HIDDEN_DOMAINS.has(domain)) return false;
   // AC and Pi-hole entities get their own panels regardless of their domain.
   if (isAirConditioner(e) || isPihole(e)) return true;
-  if (domain === 'light' || domain === 'binary_sensor') return true;
-  if (domain === 'sensor') return isSensorVisible(prefs, e.entity_id);
+  if (domain === 'light' || domain === 'binary_sensor') {
+    // Whole-section and per-entity toggles from the settings page.
+    return isDomainVisible(prefs, domain) && isEntityVisible(prefs, e.entity_id);
+  }
+  if (domain === 'sensor') return isEntityVisible(prefs, e.entity_id);
   return (DOMAIN_ORDER as readonly string[]).includes(domain);
 }
 
